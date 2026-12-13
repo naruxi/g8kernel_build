@@ -44,19 +44,25 @@ jobs:
           done
           echo "--- remaining MODULE_SIG lines ---"
           grep -rn 'MODULE_SIG' arch/arm64/configs/ | head -30 || true
+          echo "--- append CONFIG_KSU to target defconfig ---"
+          TGT=arch/arm64/configs/vendor/lineageos_alpha_defconfig
+          grep -q '^CONFIG_KSU=y' "$TGT" || printf '\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n' >> "$TGT"
+          tail -6 "$TGT"
 
-      - name: Integrate KernelSU-Next
+      - name: Integrate KernelSU-Next (legacy branch, no-KPROBES compatible)
         run: |
           set -x
-          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh" -o /tmp/ksu_setup.sh
-          echo "--- setup.sh head ---"
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/legacy/kernel/setup.sh" -o /tmp/ksu_setup.sh
           head -8 /tmp/ksu_setup.sh
-          echo "--- running setup ---"
-          bash /tmp/ksu_setup.sh 2>&1 | tail -30
+          bash /tmp/ksu_setup.sh legacy 2>&1 | tail -30
           echo "--- KernelSU tree ---"
-          ls -la KernelSU 2>/dev/null | head -10 || echo "no KernelSU dir"
-          echo "--- drivers/kernelsu ---"
-          ls -la drivers/kernelsu 2>/dev/null | head -10 || echo "no drivers/kernelsu"
+          ls -la KernelSU-Next 2>/dev/null | head -8 || echo "no KernelSU-Next dir"
+          echo "--- drivers/kernelsu link ---"
+          ls -la drivers/kernelsu 2>/dev/null || echo "no drivers/kernelsu"
+          echo "--- branch actually checked out ---"
+          (cd KernelSU-Next && git rev-parse --abbrev-ref HEAD && git describe --tags --always 2>/dev/null) || true
+          echo "--- Kconfig/Makefile injection ---"
+          grep -n 'kernelsu' drivers/Makefile drivers/Kconfig || echo "NOT INJECTED"
 
       - name: Configure kernel
         run: |
