@@ -89,8 +89,9 @@ jobs:
             CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
             OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
             CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
-            2>&1 | tee out/build.log | tail -80
+            Image 2>&1 | tee out/build.log | tail -80
           echo "=== EXIT: ${PIPESTATUS[0]} ==="
+          ls -la out/arch/arm64/boot/ || true
 
       - name: Artifact info
         if: always()
@@ -109,4 +110,5 @@ jobs:
             out/.config
             out/build.log
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 14
