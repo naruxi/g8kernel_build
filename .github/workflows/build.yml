@@ -46,8 +46,11 @@ jobs:
           grep -rn 'MODULE_SIG' arch/arm64/configs/ | head -30 || true
           echo "--- append CONFIG_KSU to target defconfig ---"
           TGT=arch/arm64/configs/vendor/lineageos_alpha_defconfig
-          grep -q '^CONFIG_KSU=y' "$TGT" || printf '\nCONFIG_KSU=y\nCONFIG_KSU_MANUAL_HOOK=y\n' >> "$TGT"
-          tail -6 "$TGT"
+          for kv in CONFIG_KPROBES=y CONFIG_KRETPROBES=y CONFIG_KSU=y CONFIG_KSU_KPROBES_HOOK=y; do
+            k=${kv%%=*}
+            grep -q "^$k=" "$TGT" && sed -i "s|^$k=.*|$kv|" "$TGT" || printf '%s\n' "$kv" >> "$TGT"
+          done
+          tail -8 "$TGT"
 
       - name: Integrate KernelSU-Next (legacy branch, no-KPROBES compatible)
         run: |
@@ -81,7 +84,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
             $TARGET 2>&1 | tail -20
           echo "=== resulting sig/module config ==="
-          grep -E 'CONFIG_MODULE_SIG|CONFIG_MODULES=|CONFIG_KSU|CONFIG_KSU_SUSFS' out/.config || true
+          grep -E 'CONFIG_MODULE_SIG_FORCE|CONFIG_MODULES=|CONFIG_KPROBES|CONFIG_KRETPROBES|CONFIG_KSU' out/.config || true
 
       - name: Build kernel
         run: |
