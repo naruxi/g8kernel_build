@@ -1,0 +1,112 @@
+name: BuildG8Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-23.2
+    paths:
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison build-essential flex libssl-dev libelf-dev \
+            python3 python-is-python3 zip unzip cpio liblz4-tool device-tree-compiler \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu git curl
+
+      - name: Fetch toolchain
+        run: |
+          set -e
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git /opt/proton-clang
+          /opt/proton-clang/bin/clang --version | head -3
+          echo "TOOLCHAIN OK"
+
+      - name: Patch defconfig (disable MODULE_SIG_FORCE)
+        run: |
+          set -x
+          ls arch/arm64/configs/vendor/ | head -40
+          for f in $(find arch/arm64/configs -name '*alpha*defconfig' -o -name 'lineageos_alpha_defconfig'); do
+            if grep -q 'CONFIG_MODULE_SIG_FORCE=y' "$f"; then
+              sed -i 's/^CONFIG_MODULE_SIG_FORCE=y/# CONFIG_MODULE_SIG_FORCE is not set/' "$f"
+              echo "PATCHED: $f"
+            fi
+          done
+          echo "--- remaining MODULE_SIG lines ---"
+          grep -rn 'MODULE_SIG' arch/arm64/configs/ | head -30 || true
+
+      - name: Integrate KernelSU-Next
+        run: |
+          set -x
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh" -o /tmp/ksu_setup.sh
+          echo "--- setup.sh head ---"
+          head -8 /tmp/ksu_setup.sh
+          echo "--- running setup ---"
+          bash /tmp/ksu_setup.sh 2>&1 | tail -30
+          echo "--- KernelSU tree ---"
+          ls -la KernelSU 2>/dev/null | head -10 || echo "no KernelSU dir"
+          echo "--- drivers/kernelsu ---"
+          ls -la drivers/kernelsu 2>/dev/null | head -10 || echo "no drivers/kernelsu"
+
+      - name: Configure kernel
+        run: |
+          set -e
+          export PATH=/opt/proton-clang/bin:$PATH
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          TARGET=lineageos_alpha_defconfig
+          [ -f arch/arm64/configs/vendor/$TARGET ] && TARGET=vendor/$TARGET
+          echo "DEFCONFIG=$TARGET"
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            $TARGET 2>&1 | tail -20
+          echo "=== resulting sig/module config ==="
+          grep -E 'CONFIG_MODULE_SIG|CONFIG_MODULES=|CONFIG_KSU|CONFIG_KSU_SUSFS' out/.config || true
+
+      - name: Build kernel
+        run: |
+          set -o pipefail
+          export PATH=/opt/proton-clang/bin:$PATH
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            2>&1 | tee out/build.log | tail -80
+          echo "=== EXIT: ${PIPESTATUS[0]} ==="
+
+      - name: Artifact info
+        if: always()
+        run: |
+          ls -la out/arch/arm64/boot/ 2>/dev/null || echo "no boot dir"
+          echo "--- last errors ---"
+          grep -iE '\berror\b|Error [0-9]' out/build.log 2>/dev/null | tail -30 || true
+
+      - name: Upload Image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-Image
+          path: |
+            out/arch/arm64/boot/Image
+            out/.config
+            out/build.log
+          if-no-files-found: warn
+          retention-days: 14
