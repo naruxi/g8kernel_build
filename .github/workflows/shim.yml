@@ -1,0 +1,99 @@
+name: BuildTwTShim
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - lineage-23.2
+    paths:
+      - '.github/workflows/shim.yml'
+
+jobs:
+  shim:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison build-essential flex libssl-dev libelf-dev \
+            python3 python-is-python3 zip unzip cpio liblz4-tool git curl
+
+      - name: Fetch toolchain
+        run: |
+          set -e
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git /opt/proton-clang
+          /opt/proton-clang/bin/clang --version | head -2
+
+      - name: Configure kernel
+        run: |
+          set -e
+          export PATH=/opt/proton-clang/bin:$PATH
+          MK="make ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
+          $MK vendor/lineageos_alpha_defconfig
+          grep -E 'CONFIG_(MODVERSIONS|MODULES|PREEMPT|SMP|MODULE_UNLOAD)=' .config || true
+          $MK modules_prepare
+          ls -l include/generated/ | head
+
+      - name: Write shim module
+        run: |
+          set -e
+          mkdir -p shim
+          cat > shim/twt_shim.c <<'EOF'
+#include <linux/module.h>
+#include <linux/kernel.h>
+#include <linux/time.h>
+#include <linux/time64.h>
+#include <linux/timekeeping.h>
+
+/*
+ * 4.14.186 时代编译的第三方模块依赖 getnstimeofday64()，
+ * 该符号在 4.14.357(OpenELA) 中已被移除。这里补一个等价实现并导出，
+ * 语义与旧实现完全一致：ktime_get_real_ts64() 的直接包装。
+ */
+void getnstimeofday64(struct timespec64 *ts)
+{
+	ktime_get_real_ts64(ts);
+}
+EXPORT_SYMBOL(getnstimeofday64);
+
+static int __init twt_shim_init(void)
+{
+	pr_info("twt_shim: getnstimeofday64 exported for legacy modules\n");
+	return 0;
+}
+
+static void __exit twt_shim_exit(void)
+{
+	pr_info("twt_shim: unloaded\n");
+}
+
+module_init(twt_shim_init);
+module_exit(twt_shim_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Compat shim: export getnstimeofday64 for 4.14.186-built modules");
+EOF
+          printf 'obj-m := twt_shim.o\n' > shim/Makefile
+
+      - name: Build shim
+        run: |
+          set -e
+          export PATH=/opt/proton-clang/bin:$PATH
+          MK="make ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
+          $MK M=shim KBUILD_MODPOST_WARN=1 modules 2>&1 | tail -40
+          ls -l shim/*.ko
+          file shim/twt_shim.ko
+          strings -a shim/twt_shim.ko | grep -E 'vermagic|getnstimeofday64|^name=' | head
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: twt_shim
+          path: shim/twt_shim.ko
+          include-hidden-files: true
