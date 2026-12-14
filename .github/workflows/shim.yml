@@ -2,98 +2,102 @@ name: BuildTwTShim
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - lineage-23.2
-    paths:
-      - '.github/workflows/shim.yml'
 
 jobs:
   shim:
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Install deps
+      - name: Install build deps
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq bc bison build-essential flex libssl-dev libelf-dev \
-            python3 python-is-python3 zip unzip cpio liblz4-tool git curl
+            python3 python-is-python3 zip unzip cpio liblz4-tool device-tree-compiler \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu git curl kmod
 
       - name: Fetch toolchain
         run: |
           set -e
           git clone --depth=1 https://github.com/kdrag0n/proton-clang.git /opt/proton-clang
-          /opt/proton-clang/bin/clang --version | head -2
+          /opt/proton-clang/bin/clang --version | head -3
 
-      - name: Configure kernel
+      - name: Write shim module source
+        run: |
+          mkdir -p drivers/twt_shim
+          echo 'Ly8gU1BEWC1MaWNlbnNlLUlkZW50aWZpZXI6IEdQTC0yLjAKLyoKICogdHd0X3NoaW0gLSDkuLogNC4xNC4zNTctb3BlbmVsYSDlhoXmoLjooaXlm57ooqvnp7vpmaTnmoTml6fml7bpl7TmjqXlj6MKICoKICog6IOM5pmv77ya56ys5LiJ5pa56amx5Yqo77yINC4xNC4xODYg57yW6K+R77yJ5byV55SoIGdldG5zdGltZW9mZGF5NjQg562J5o6l5Y+j77yMCiAqIOi/meaJueaOpeWPo+WcqCA0LjE0LjM1NyhvcGVuZWxhKSDkuK3lt7LooqvkuIrmuLjmuIXnkIbliKDpmaTvvIzlr7zoh7QKICogIlVua25vd24gc3ltYm9sIGdldG5zdGltZW9mZGF5NjQiIOiAjOWKoOi9veWksei0peOAggogKiDmnKzmqKHlnZfnlKjnjrDmnIkga3RpbWVfKiDlrp7njrDlkIzlkI3lr7zlh7rvvIzliqDovb3pobrluo/lnKjnm67moIfpqbHliqjkuYvliY3ljbPlj6/op6PmnpDjgIIKICovCiNpbmNsdWRlIDxsaW51eC9tb2R1bGUuaD4KI2luY2x1ZGUgPGxpbnV4L2tlcm5lbC5oPgojaW5jbHVkZSA8bGludXgvdGltZWtlZXBpbmcuaD4KI2luY2x1ZGUgPGxpbnV4L3RpbWU2NC5oPgoKaW50IGdldG5zdGltZW9mZGF5NjQoc3RydWN0IHRpbWVzcGVjNjQgKnRzKQp7CglpZiAoIXRzKQoJCXJldHVybiAtRUlOVkFMOwoJa3RpbWVfZ2V0X3JlYWxfdHM2NCh0cyk7CglyZXR1cm4gMDsKfQpFWFBPUlRfU1lNQk9MKGdldG5zdGltZW9mZGF5NjQpOwoKaW50IGdldHJhd21vbm90b25pYzY0KHN0cnVjdCB0aW1lc3BlYzY0ICp0cykKewoJaWYgKCF0cykKCQlyZXR1cm4gLUVJTlZBTDsKCWt0aW1lX2dldF90czY0KHRzKTsKCXJldHVybiAwOwp9CkVYUE9SVF9TWU1CT0woZ2V0cmF3bW9ub3RvbmljNjQpOwoKaW50IGdldF9tb25vdG9uaWNfYm9vdHRpbWU2NChzdHJ1Y3QgdGltZXNwZWM2NCAqdHMpCnsKCWlmICghdHMpCgkJcmV0dXJuIC1FSU5WQUw7CgkqdHMgPSBrdGltZV90b190aW1lc3BlYzY0KGt0aW1lX2dldF9ib290dGltZSgpKTsKCXJldHVybiAwOwp9CkVYUE9SVF9TWU1CT0woZ2V0X21vbm90b25pY19ib290dGltZTY0KTsKCnN0cnVjdCB0aW1lc3BlYzY0IGN1cnJlbnRfa2VybmVsX3RpbWU2NCh2b2lkKQp7CglzdHJ1Y3QgdGltZXNwZWM2NCB0czsKCglrdGltZV9nZXRfY29hcnNlX3JlYWxfdHM2NCgmdHMpOwoJcmV0dXJuIHRzOwp9CkVYUE9SVF9TWU1CT0woY3VycmVudF9rZXJuZWxfdGltZTY0KTsKCnN0YXRpYyBpbnQgX19pbml0IHR3dF9zaGltX2luaXQodm9pZCkKewoJcHJfaW5mbygidHd0X3NoaW06IGxlZ2FjeSB0aW1lIHN5bWJvbHMgcmVnaXN0ZXJlZFxuIik7CglyZXR1cm4gMDsKfQoKc3RhdGljIHZvaWQgX19leGl0IHR3dF9zaGltX2V4aXQodm9pZCkKewoJcHJfaW5mbygidHd0X3NoaW06IHVubG9hZGVkXG4iKTsKfQoKbW9kdWxlX2luaXQodHd0X3NoaW1faW5pdCk7Cm1vZHVsZV9leGl0KHR3dF9zaGltX2V4aXQpOwoKTU9EVUxFX0xJQ0VOU0UoIkdQTCIpOwpNT0RVTEVfREVTQ1JJUFRJT04oIkxlZ2FjeSB0aW1la2VlcGluZyBzeW1ib2wgc2hpbSBmb3IgNC4xNC4zNTctb3BlbmVsYSIpOwpNT0RVTEVfQUxJQVMoInR3dF9zaGltIik7Cg==' | base64 -d > drivers/twt_shim/twt_shim.c
+          printf 'obj-m += twt_shim.o\n' > drivers/twt_shim/Kbuild
+          head -3 drivers/twt_shim/twt_shim.c
+          cat drivers/twt_shim/Kbuild
+
+      - name: Disable MODULE_SIG_FORCE in defconfig
+        run: |
+          for f in $(find arch/arm64/configs -name 'lineageos_alpha_defconfig'); do
+            sed -i 's/^CONFIG_MODULE_SIG_FORCE=y/# CONFIG_MODULE_SIG_FORCE is not set/' "$f"
+            echo "PATCHED: $f"
+          done
+
+      - name: Configure and prepare
         run: |
           set -e
           export PATH=/opt/proton-clang/bin:$PATH
-          MK="make ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
-          $MK vendor/lineageos_alpha_defconfig
-          grep -E 'CONFIG_(MODVERSIONS|MODULES|PREEMPT|SMP|MODULE_UNLOAD)=' .config || true
-          $MK modules_prepare
-          ls -l include/generated/ | head
+          export ARCH=arm64
+          export SUBARCH=arm64
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            vendor/lineageos_alpha_defconfig 2>&1 | tail -5
+          grep -E 'CONFIG_MODULE_SIG_FORCE|CONFIG_MODVERSIONS|CONFIG_SMP|CONFIG_PREEMPT=|CONFIG_MODULE_UNLOAD' out/.config
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            modules_prepare 2>&1 | tail -10
+          echo "=== kernelrelease ==="
+          cat out/include/config/kernel.release 2>/dev/null || true
 
-      - name: Write shim module
+      - name: Build shim module
         run: |
-          set -e
-          mkdir -p shim
-          cat > shim/twt_shim.c <<'EOF'
-#include <linux/module.h>
-#include <linux/kernel.h>
-#include <linux/time.h>
-#include <linux/time64.h>
-#include <linux/timekeeping.h>
-
-/*
- * 4.14.186 时代编译的第三方模块依赖 getnstimeofday64()，
- * 该符号在 4.14.357(OpenELA) 中已被移除。这里补一个等价实现并导出，
- * 语义与旧实现完全一致：ktime_get_real_ts64() 的直接包装。
- */
-void getnstimeofday64(struct timespec64 *ts)
-{
-	ktime_get_real_ts64(ts);
-}
-EXPORT_SYMBOL(getnstimeofday64);
-
-static int __init twt_shim_init(void)
-{
-	pr_info("twt_shim: getnstimeofday64 exported for legacy modules\n");
-	return 0;
-}
-
-static void __exit twt_shim_exit(void)
-{
-	pr_info("twt_shim: unloaded\n");
-}
-
-module_init(twt_shim_init);
-module_exit(twt_shim_exit);
-
-MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Compat shim: export getnstimeofday64 for 4.14.186-built modules");
-EOF
-          printf 'obj-m := twt_shim.o\n' > shim/Makefile
-
-      - name: Build shim
-        run: |
-          set -e
+          set -o pipefail
           export PATH=/opt/proton-clang/bin:$PATH
-          MK="make ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-"
-          $MK M=shim KBUILD_MODPOST_WARN=1 modules 2>&1 | tail -40
-          ls -l shim/*.ko
-          file shim/twt_shim.ko
-          strings -a shim/twt_shim.ko | grep -E 'vermagic|getnstimeofday64|^name=' | head
+          export ARCH=arm64
+          export SUBARCH=arm64
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            KBUILD_MODPOST_WARN=1 M=drivers/twt_shim modules 2>&1 | tee shim_build.log | tail -40
+          echo "=== EXIT: ${PIPESTATUS[0]} ==="
 
-      - name: Upload
+      - name: Inspect module
+        if: always()
+        run: |
+          K=$(find . -name 'twt_shim.ko' | head -1)
+          echo "KO=$K"
+          ls -l "$K" || true
+          echo "--- vermagic ---"
+          strings -a "$K" | grep -i vermagic || true
+          echo "--- modinfo ---"
+          modinfo "$K" 2>/dev/null || true
+          echo "--- exported ---"
+          nm -g "$K" 2>/dev/null | grep -i 'T \|__ksymtab' | head -20 || true
+          echo "--- undefined ---"
+          nm -u "$K" 2>/dev/null | head -20 || true
+
+      - name: Upload shim
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: twt_shim
-          path: shim/twt_shim.ko
+          name: twt-shim
+          path: |
+            out/drivers/twt_shim/twt_shim.ko
+            drivers/twt_shim/twt_shim.ko
+            shim_build.log
+          if-no-files-found: warn
           include-hidden-files: true
+          retention-days: 14
