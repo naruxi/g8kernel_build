@@ -41,7 +41,7 @@ jobs:
           for k in CONFIG_F2FS_FS CONFIG_F2FS_STAT_FS CONFIG_F2FS_FS_XATTR CONFIG_F2FS_FS_POSIX_ACL \
                    CONFIG_F2FS_FS_SECURITY CONFIG_F2FS_FS_ENCRYPTION CONFIG_DM_DEFAULT_KEY CONFIG_DEBUG_FS \
                    CONFIG_CRYPTO_CRC32 CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT \
-                   CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE CONFIG_IMG_GZ_DTB; do
+                   CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE CONFIG_IMG_GZ_DTB CONFIG_MODVERSIONS; do
             sed -i "/^$k=/d;/^# $k is not set/d" "$TGT"
           done
           cat >> "$TGT" <<'ADD'
@@ -57,9 +57,10 @@ jobs:
           CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y
           # CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE is not set
           # CONFIG_IMG_GZ_DTB is not set
+          # CONFIG_MODVERSIONS is not set
           ADD
           echo "=== check ==="
-          grep -nE 'F2FS|DM_DEFAULT_KEY|MODULE_SIG_FORCE|APPENDED_DTB|IMG_GZ_DTB|LOCALVERSION|KALLSYMS_ALL' "$TGT" || true
+          grep -nE 'F2FS|DM_DEFAULT_KEY|MODULE_SIG_FORCE|MODVERSIONS|APPENDED_DTB|IMG_GZ_DTB|LOCALVERSION|KALLSYMS_ALL' "$TGT" || true
 
       - name: Configure kernel
         working-directory: src
