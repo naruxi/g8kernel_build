@@ -37,56 +37,29 @@ jobs:
           TGT=arch/arm64/configs/vendor/alphaplus_lao_com-perf_defconfig
           ls -l "$TGT"
           cp "$TGT" /tmp/orig_defconfig.txt
-          python3 - <<'PYEOF'
-import re
-p='arch/arm64/configs/vendor/alphaplus_lao_com-perf_defconfig'
-s=open(p).read()
-def setopt(s,k,v):
-    line = f'# {k} is not set' if v=='n' else f'{k}={v}'
-    if v!='n' and v.isdigit() is False and v in ('y','m'):
-        pass
-    if re.search(rf'^[#\s]*{re.escape(k)}[= ].*$', s, re.M):
-        s = re.sub(rf'^[#\s]*{re.escape(k)}[= ].*$', line, s, count=1, flags=re.M)
-        if not re.search(rf'^{re.escape(k)}=|^{re.escape(k)} ', s, re.M) and v!='n' and not re.search(rf'^# {re.escape(k)} is not set$', s, re.M):
-            pass
-    else:
-        s = s.rstrip('\n') + '\n' + line + '\n'
-    return s
-# careful: '# CONFIG_X is not set' has ' #' in middle; handle properly
-def setopt2(s,k,v):
-    lines=s.splitlines()
-    out=[]; done=False
-    pat_new = (f'# {k} is not set') if v=='n' else f'{k}={v}'
-    for l in lines:
-        if l.startswith(k+'=') or l.strip()==f'# {k} is not set':
-            if not done:
-                out.append(pat_new); done=True
-            continue
-        out.append(l)
-    if not done:
-        out.append(pat_new)
-    return '\n'.join(out)+'\n'
-for k,v in [
- ('CONFIG_F2FS_FS','y'),
- ('CONFIG_F2FS_STAT_FS','y'),
- ('CONFIG_F2FS_FS_XATTR','y'),
- ('CONFIG_F2FS_FS_POSIX_ACL','y'),
- ('CONFIG_F2FS_FS_SECURITY','y'),
- ('CONFIG_F2FS_FS_ENCRYPTION','y'),
- ('CONFIG_DM_DEFAULT_KEY','y'),
- ('CONFIG_DEBUG_FS','y'),
- ('CONFIG_CRYPTO_CRC32','y'),
- ('CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT','y'),
- ('CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE','n'),
- ('CONFIG_IMG_GZ_DTB','n'),
- ('CONFIG_MODULE_SIG_FORCE','n'),
-]:
-    s=setopt2(s,k,v)
-open(p,'w').write(s)
-print('patched defconfig')
-PYEOF
+          sed -i 's/^CONFIG_MODULE_SIG_FORCE=y/# CONFIG_MODULE_SIG_FORCE is not set/' "$TGT"
+          for k in CONFIG_F2FS_FS CONFIG_F2FS_STAT_FS CONFIG_F2FS_FS_XATTR CONFIG_F2FS_FS_POSIX_ACL \
+                   CONFIG_F2FS_FS_SECURITY CONFIG_F2FS_FS_ENCRYPTION CONFIG_DM_DEFAULT_KEY CONFIG_DEBUG_FS \
+                   CONFIG_CRYPTO_CRC32 CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT \
+                   CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE CONFIG_IMG_GZ_DTB; do
+            sed -i "/^$k=/d;/^# $k is not set/d" "$TGT"
+          done
+          cat >> "$TGT" <<'ADD'
+          CONFIG_F2FS_FS=y
+          CONFIG_F2FS_STAT_FS=y
+          CONFIG_F2FS_FS_XATTR=y
+          CONFIG_F2FS_FS_POSIX_ACL=y
+          CONFIG_F2FS_FS_SECURITY=y
+          CONFIG_F2FS_FS_ENCRYPTION=y
+          CONFIG_DM_DEFAULT_KEY=y
+          CONFIG_DEBUG_FS=y
+          CONFIG_CRYPTO_CRC32=y
+          CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y
+          # CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE is not set
+          # CONFIG_IMG_GZ_DTB is not set
+          ADD
           echo "=== check ==="
-          grep -nE 'F2FS|DM_DEFAULT_KEY|MODULE_SIG_FORCE|APPENDED_DTB|IMG_GZ_DTB|LOCALVERSION|KALLSYMS_ALL' "$TGT"
+          grep -nE 'F2FS|DM_DEFAULT_KEY|MODULE_SIG_FORCE|APPENDED_DTB|IMG_GZ_DTB|LOCALVERSION|KALLSYMS_ALL' "$TGT" || true
 
       - name: Configure kernel
         working-directory: src
