@@ -1,0 +1,142 @@
+name: BuildG8Kernel190
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout LGE 190 source
+        uses: actions/checkout@v4
+        with:
+          repository: lge-stock-kernel/msm-4.14
+          ref: LMG820N_Android_R_v30a
+          path: src
+          fetch-depth: 1
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison build-essential flex libssl-dev libelf-dev \
+            python3 python-is-python3 zip unzip cpio liblz4-tool device-tree-compiler \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu git curl
+
+      - name: Fetch toolchain
+        run: |
+          set -e
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git /opt/proton-clang
+          /opt/proton-clang/bin/clang --version | head -3
+          echo "TOOLCHAIN OK"
+
+      - name: Patch alphaplus defconfig (F2FS + DM_DEFAULT_KEY + no sig force)
+        working-directory: src
+        run: |
+          set -e
+          TGT=arch/arm64/configs/vendor/alphaplus_lao_com-perf_defconfig
+          ls -l "$TGT"
+          cp "$TGT" /tmp/orig_defconfig.txt
+          python3 - <<'PYEOF'
+import re
+p='arch/arm64/configs/vendor/alphaplus_lao_com-perf_defconfig'
+s=open(p).read()
+def setopt(s,k,v):
+    line = f'# {k} is not set' if v=='n' else f'{k}={v}'
+    if v!='n' and v.isdigit() is False and v in ('y','m'):
+        pass
+    if re.search(rf'^[#\s]*{re.escape(k)}[= ].*$', s, re.M):
+        s = re.sub(rf'^[#\s]*{re.escape(k)}[= ].*$', line, s, count=1, flags=re.M)
+        if not re.search(rf'^{re.escape(k)}=|^{re.escape(k)} ', s, re.M) and v!='n' and not re.search(rf'^# {re.escape(k)} is not set$', s, re.M):
+            pass
+    else:
+        s = s.rstrip('\n') + '\n' + line + '\n'
+    return s
+# careful: '# CONFIG_X is not set' has ' #' in middle; handle properly
+def setopt2(s,k,v):
+    lines=s.splitlines()
+    out=[]; done=False
+    pat_new = (f'# {k} is not set') if v=='n' else f'{k}={v}'
+    for l in lines:
+        if l.startswith(k+'=') or l.strip()==f'# {k} is not set':
+            if not done:
+                out.append(pat_new); done=True
+            continue
+        out.append(l)
+    if not done:
+        out.append(pat_new)
+    return '\n'.join(out)+'\n'
+for k,v in [
+ ('CONFIG_F2FS_FS','y'),
+ ('CONFIG_F2FS_STAT_FS','y'),
+ ('CONFIG_F2FS_FS_XATTR','y'),
+ ('CONFIG_F2FS_FS_POSIX_ACL','y'),
+ ('CONFIG_F2FS_FS_SECURITY','y'),
+ ('CONFIG_F2FS_FS_ENCRYPTION','y'),
+ ('CONFIG_DM_DEFAULT_KEY','y'),
+ ('CONFIG_DEBUG_FS','y'),
+ ('CONFIG_CRYPTO_CRC32','y'),
+ ('CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT','y'),
+ ('CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE','n'),
+ ('CONFIG_IMG_GZ_DTB','n'),
+ ('CONFIG_MODULE_SIG_FORCE','n'),
+]:
+    s=setopt2(s,k,v)
+open(p,'w').write(s)
+print('patched defconfig')
+PYEOF
+          echo "=== check ==="
+          grep -nE 'F2FS|DM_DEFAULT_KEY|MODULE_SIG_FORCE|APPENDED_DTB|IMG_GZ_DTB|LOCALVERSION|KALLSYMS_ALL' "$TGT"
+
+      - name: Configure kernel
+        working-directory: src
+        run: |
+          set -e
+          export PATH=/opt/proton-clang/bin:$PATH
+          export ARCH=arm64 SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            vendor/alphaplus_lao_com-perf_defconfig 2>&1 | tail -20
+          echo "=== .config check ==="
+          grep -E 'CONFIG_F2FS_FS=|CONFIG_F2FS_FS_ENCRYPTION|CONFIG_DM_DEFAULT_KEY|CONFIG_MODULE_SIG_FORCE|CONFIG_MODVERSIONS|CONFIG_KALLSYMS|CONFIG_LOCALVERSION=|CONFIG_FS_ENCRYPTION=|CONFIG_BLK_INLINE_ENCRYPTION=|CONFIG_DEBUG_FS=' out/.config || true
+
+      - name: Build kernel
+        working-directory: src
+        run: |
+          set -o pipefail
+          export PATH=/opt/proton-clang/bin:$PATH
+          export ARCH=arm64 SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip READELF=llvm-readelf \
+            CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- \
+            Image 2>&1 | tee out/build.log | tail -80
+          echo "=== EXIT: ${PIPESTATUS[0]} ==="
+          ls -la out/arch/arm64/boot/ || true
+
+      - name: Artifact info
+        if: always()
+        working-directory: src
+        run: |
+          ls -la out/arch/arm64/boot/ 2>/dev/null || echo "no boot dir"
+          echo "--- last errors ---"
+          grep -iE '\berror\b|Error [0-9]' out/build.log 2>/dev/null | tail -40 || true
+
+      - name: Upload Image
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-190-Image
+          path: |
+            src/out/arch/arm64/boot/Image
+            src/out/.config
+            src/out/build.log
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 14
